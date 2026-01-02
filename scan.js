@@ -3,8 +3,9 @@ import fs from 'fs';
 import path from 'path';
 import process from 'process';
 import dotenv from 'dotenv';
+import http from 'http';
 
-dotenv.config();
+dotenv.config({ override: true });
 
 const BASE_URL = 'http://192.168.100.1';
 const SCREENSHOTS_BASE_DIR = './screenshots';
@@ -176,37 +177,51 @@ console.log(`Screenshot run: ${timestamp}`);
       return items;
     });
     
-    // Download all resources
+    // Download all resources using native http module
     for (const resource of resources) {
       try {
-        const response = await page.goto(resource.src, { waitUntil: 'networkidle2' });
-        if (response) {
-          const buffer = await response.buffer();
-          let ext = resource.src.split('.').pop().split('?')[0] || 'dat';
-          let subdir = IMAGES_DIR;
-          
-          if (resource.type === 'css') {
-            ext = 'css';
-          } else if (resource.type === 'js') {
-            ext = 'js';
-          }
-          
-          const resourceFilename = `${filename}_${resource.type}${resource.index}.${ext}`;
-          fs.writeFileSync(path.join(subdir, resourceFilename), buffer);
-          resource.localPath = `images/${resourceFilename}`;
+        let ext = resource.src.split('.').pop().split('?')[0] || 'dat';
+        let subdir = IMAGES_DIR;
+        
+        if (resource.type === 'css') {
+          ext = 'css';
+        } else if (resource.type === 'js') {
+          ext = 'js';
         }
-      } catch (err) {
+        
+        const resourceFilename = `${filename}_${resource.type}${resource.index}.${ext}`;
+        const filePath = path.join(subdir, resourceFilename);
+        
+        // Download using http.get to preserve binary data
+        await new Promise((resolve, reject) => {
+          http.get(resource.src, (response) => {
+            const writeStream = fs.createWriteStream(filePath);
+            response.pipe(writeStream);
+            writeStream.on('finish', () => {
+              writeStream.close();
+              resource.localPath = `images/${resourceFilename}`;
+              resolve();
+            });
+            writeStream.on('error', reject);
+          }).on('error', reject);
+        });
+      } catch {
         console.log(`Could not download ${resource.type}: ${resource.src}`);
       }
     }
-    
-    // Go back to the page
-    await page.goto(url, { waitUntil: 'networkidle2' });
 
     // Get HTML and update resource paths
     let htmlContent = await page.content();
     
-    // Replace all resource paths with local paths
+    // Update internal links to point to HTML files FIRST - before replacing resource paths
+    htmlContent = htmlContent.replace(/href="([^"#]*\.asp)([^"]*)"/g, (match, linkPath, rest) => {
+      if (linkPath.toLowerCase().includes('logout')) {
+        return match;
+      }
+      return `href="${linkPath}.html${rest}"`;
+    });
+    
+    // Replace all resource paths with local paths AFTER updating .asp links
     for (const resource of resources) {
       if (resource.localPath && resource.originalSrc) {
         // Escape special regex characters in the original src
@@ -214,14 +229,6 @@ console.log(`Screenshot run: ${timestamp}`);
         htmlContent = htmlContent.replace(new RegExp(`(src|href)="${escapedSrc}"`, 'g'), `$1="${resource.localPath}"`);
       }
     }
-    
-    // Update internal links to point to HTML files - will be refined in second pass
-    htmlContent = htmlContent.replace(/href="([^"#]*\.asp)([^"]*)"/g, (match, linkPath, rest) => {
-      if (linkPath.toLowerCase().includes('logout')) {
-        return match;
-      }
-      return `href="${linkPath}.html${rest}"`;
-    });
     
     // First page should be index.html (home page after login)
     const htmlFilename = fileNumber === 2 ? 'index.html' : filename + '.html';

@@ -1,12 +1,13 @@
 {
   "name": "js-router-doc",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Automated documentation tool for website",
   "license": "ISC",
   "author": "",
   "type": "module",
   "main": "scan.js",
   "scripts": {
+    "start": "node scan.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "dependencies": {
