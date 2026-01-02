@@ -90,6 +90,31 @@ console.log(`Screenshot run: ${timestamp}`);
     fullPage: true
   });
 
+  // Debug: Analyze page structure and navigation elements
+  const pageStructure = await page.evaluate(() => {
+    // Discover all menu items from the home page
+    const result = { menuItems: [] };
+    
+    document.querySelectorAll('a[href]').forEach(el => {
+      const text = el.textContent.trim().substring(0, 50);
+      if (text) {
+        result.menuItems.push({
+          text: text,
+          href: el.href
+        });
+      }
+    });
+    
+    return result;
+  });
+
+  // Extract menu URLs for crawling
+  const discoveredMenuItems = pageStructure.menuItems.filter(item => 
+    item.href && item.href.startsWith(BASE_URL) && !item.href.includes('logout')
+  );
+
+  console.log(`Discovered ${discoveredMenuItems.length} menu items on home page`);
+
   async function crawl(url) {
     if (visited.has(url)) return;
     visited.add(url);
@@ -116,50 +141,48 @@ console.log(`Screenshot run: ${timestamp}`);
     // Collect all internal links
     const baseOrigin = new URL(BASE_URL).origin;
     
-    // Get all anchors, buttons with onclick, and any clickable elements
+    // Get all anchors
     const navigationElements = await page.evaluate((origin) => {
       const links = [];
-      
-      // Regular links
       document.querySelectorAll('a[href]').forEach(a => {
-        if (a.href && a.href.startsWith(origin)) {
+        if (a.href && a.href.startsWith(origin) && !a.href.includes('logout')) {
           links.push({ url: a.href, text: a.textContent.trim().substring(0, 50) });
         }
       });
-      
-      // Check for iframes
-      document.querySelectorAll('iframe[src]').forEach(iframe => {
-        if (iframe.src && iframe.src.startsWith(origin)) {
-          links.push({ url: iframe.src, text: 'iframe: ' + iframe.id });
-        }
-      });
-      
-      // Log all elements for debugging
-      console.log('Total anchors on page:', document.querySelectorAll('a').length);
-      console.log('Total links with valid hrefs:', document.querySelectorAll('a[href]').length);
-      console.log('Total buttons:', document.querySelectorAll('button').length);
-      console.log('Total divs:', document.querySelectorAll('div').length);
-      
       return links;
     }, baseOrigin);
 
-    console.log(`Found ${navigationElements.length} navigation elements`);
     if (navigationElements.length > 0) {
-      navigationElements.slice(0, 3).forEach(el => {
-        console.log(`  - ${el.text || '[no text]'} -> ${el.url}`);
-      });
+      console.log(`Found ${navigationElements.length} links`);
     }
     
     const links = navigationElements.map(el => el.url);
     
     for (const link of links) {
-      if (!visited.has(link)) {
+      if (!visited.has(link) && !link.includes('logout')) {
         await crawl(link);
       }
     }
   }
 
-  await crawl(BASE_URL);
+  // Start crawling from home page, then manually add discovered menu items
+  const menuPages = [
+    BASE_URL + '/RgSwInfo.asp',      // Status
+    BASE_URL + '/RgSetup.asp',       // Basic
+    BASE_URL + '/RgOptions.asp',     // Advanced
+    BASE_URL + '/RgContentFilter.asp', // Firewall
+    BASE_URL + '/wlanSetup.asp',     // Wireless
+    BASE_URL + '/RgNasBasic.asp',    // USB
+    BASE_URL + '/RgLANDiscover.asp', // LAN Discover
+    BASE_URL + '/RgLanguage.asp'     // Language
+  ];
+
+  console.log('Starting crawl from discovered menu pages...');
+  for (const menuPage of menuPages) {
+    if (!visited.has(menuPage)) {
+      await crawl(menuPage);
+    }
+  }
 
   console.log(`Done. Saved ${visited.size} pages.`);
   await browser.close();
