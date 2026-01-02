@@ -15,12 +15,21 @@ const PASSWORD = process.env.PASSWORD;
 // Create timestamped folder for this run
 const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, -5); // Format: 2026-01-02T10-30-45
 const OUTPUT_DIR = path.join(SCREENSHOTS_BASE_DIR, `run_${timestamp}`);
+const HTML_DIR = path.join(OUTPUT_DIR, 'html');
+const IMAGES_DIR = path.join(HTML_DIR, 'images');
 
 const visited = new Set();
+const savedPages = []; // Track all saved pages for index
 let counter = 1;
 
 if (!fs.existsSync(OUTPUT_DIR)) {
   fs.mkdirSync(OUTPUT_DIR, { recursive: true });
+}
+if (!fs.existsSync(HTML_DIR)) {
+  fs.mkdirSync(HTML_DIR, { recursive: true });
+}
+if (!fs.existsSync(IMAGES_DIR)) {
+  fs.mkdirSync(IMAGES_DIR, { recursive: true });
 }
 
 console.log(`Screenshot run: ${timestamp}`);
@@ -128,14 +137,104 @@ console.log(`Screenshot run: ${timestamp}`);
       return;
     }
 
+    const fileNumber = counter++;
     const filename =
-      `${String(counter++).padStart(3, '0')}_` +
-      url.replace(BASE_URL, '').replace(/[/:?&=]/g, '_') +
-      '.png';
+      `${String(fileNumber).padStart(3, '0')}_` +
+      url.replace(BASE_URL, '').replace(/[/:?&=]/g, '_');
 
+    // Save screenshot to root output directory
     await page.screenshot({
-      path: path.join(OUTPUT_DIR, filename),
+      path: path.join(OUTPUT_DIR, filename + '.png'),
       fullPage: true
+    });
+
+    // Download all images, CSS, and JS files
+    const resources = await page.evaluate(() => {
+      const items = [];
+      
+      // Get images
+      document.querySelectorAll('img').forEach((img, idx) => {
+        if (img.src && !img.src.startsWith('data:')) {
+          items.push({ type: 'img', src: img.src, originalSrc: img.getAttribute('src'), index: idx });
+        }
+      });
+      
+      // Get CSS files
+      document.querySelectorAll('link[rel="stylesheet"]').forEach((link, idx) => {
+        if (link.href) {
+          items.push({ type: 'css', src: link.href, originalSrc: link.getAttribute('href'), index: idx });
+        }
+      });
+      
+      // Get JS files
+      document.querySelectorAll('script[src]').forEach((script, idx) => {
+        if (script.src) {
+          items.push({ type: 'js', src: script.src, originalSrc: script.getAttribute('src'), index: idx });
+        }
+      });
+      
+      return items;
+    });
+    
+    // Download all resources
+    for (const resource of resources) {
+      try {
+        const response = await page.goto(resource.src, { waitUntil: 'networkidle2' });
+        if (response) {
+          const buffer = await response.buffer();
+          let ext = resource.src.split('.').pop().split('?')[0] || 'dat';
+          let subdir = IMAGES_DIR;
+          
+          if (resource.type === 'css') {
+            ext = 'css';
+          } else if (resource.type === 'js') {
+            ext = 'js';
+          }
+          
+          const resourceFilename = `${filename}_${resource.type}${resource.index}.${ext}`;
+          fs.writeFileSync(path.join(subdir, resourceFilename), buffer);
+          resource.localPath = `images/${resourceFilename}`;
+        }
+      } catch (err) {
+        console.log(`Could not download ${resource.type}: ${resource.src}`);
+      }
+    }
+    
+    // Go back to the page
+    await page.goto(url, { waitUntil: 'networkidle2' });
+
+    // Get HTML and update resource paths
+    let htmlContent = await page.content();
+    
+    // Replace all resource paths with local paths
+    for (const resource of resources) {
+      if (resource.localPath && resource.originalSrc) {
+        // Escape special regex characters in the original src
+        const escapedSrc = resource.originalSrc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        htmlContent = htmlContent.replace(new RegExp(`(src|href)="${escapedSrc}"`, 'g'), `$1="${resource.localPath}"`);
+      }
+    }
+    
+    // Update internal links to point to HTML files - will be refined in second pass
+    htmlContent = htmlContent.replace(/href="([^"#]*\.asp)([^"]*)"/g, (match, linkPath, rest) => {
+      if (linkPath.toLowerCase().includes('logout')) {
+        return match;
+      }
+      return `href="${linkPath}.html${rest}"`;
+    });
+    
+    // First page should be index.html (home page after login)
+    const htmlFilename = fileNumber === 2 ? 'index.html' : filename + '.html';
+    fs.writeFileSync(path.join(HTML_DIR, htmlFilename), htmlContent, 'utf-8');
+    
+    // Track this page for navigation list
+    const pageTitle = await page.title();
+    savedPages.push({ 
+      filename: htmlFilename, 
+      url: url, 
+      title: pageTitle || url,
+      fileNumber: fileNumber,
+      aspName: url.split('/').pop()
     });
 
     // Collect all internal links
@@ -185,5 +284,26 @@ console.log(`Screenshot run: ${timestamp}`);
   }
 
   console.log(`Done. Saved ${visited.size} pages.`);
+  
+  // After all pages are saved, do a second pass to fix numbered links
+  console.log('Updating internal links...');
+  for (const page of savedPages) {
+    const htmlPath = path.join(HTML_DIR, page.filename);
+    let htmlContent = fs.readFileSync(htmlPath, 'utf-8');
+    
+    // Replace each .asp.html link with the correct numbered filename
+    for (const targetPage of savedPages) {
+      if (targetPage.aspName) {
+        // Replace href="RgSetup.asp.html" with href="003__RgSetup.asp.html"
+        const pattern = new RegExp(`href="${targetPage.aspName}\\.html"`, 'g');
+        htmlContent = htmlContent.replace(pattern, `href="${targetPage.filename}"`);
+      }
+    }
+    
+    fs.writeFileSync(htmlPath, htmlContent, 'utf-8');
+  }
+  
+  console.log(`Start browsing from: ${path.join(HTML_DIR, 'index.html')}`);
+  
   await browser.close();
 })();
