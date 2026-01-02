@@ -1,0 +1,22 @@
+{
+  "name": "js-router-doc",
+  "version": "0.1.0",
+  "description": "Automated documentation tool for website",
+  "license": "ISC",
+  "author": "",
+  "type": "module",
+  "main": "scan.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "dependencies": {
+    "dotenv": "^17.2.3",
+    "puppeteer": "^24.34.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.2",
+    "eslint": "^9.39.2",
+    "eslint-plugin-react": "^7.37.5",
+    "globals": "^17.0.0"
+  }
+}
