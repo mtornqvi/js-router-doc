@@ -7,17 +7,23 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 const BASE_URL = 'http://192.168.100.1';
-const OUTPUT_DIR = './screenshots';
+const SCREENSHOTS_BASE_DIR = './screenshots';
 
 const USERNAME = process.env.USERNAME;
 const PASSWORD = process.env.PASSWORD;
+
+// Create timestamped folder for this run
+const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, -5); // Format: 2026-01-02T10-30-45
+const OUTPUT_DIR = path.join(SCREENSHOTS_BASE_DIR, `run_${timestamp}`);
 
 const visited = new Set();
 let counter = 1;
 
 if (!fs.existsSync(OUTPUT_DIR)) {
-  fs.mkdirSync(OUTPUT_DIR);
+  fs.mkdirSync(OUTPUT_DIR, { recursive: true });
 }
+
+console.log(`Screenshot run: ${timestamp}`);
 
 (async () => {
   const browser = await puppeteer.launch({
